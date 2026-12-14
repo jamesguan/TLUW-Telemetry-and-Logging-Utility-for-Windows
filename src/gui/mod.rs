@@ -1,6 +1,9 @@
 //! Optional iced front-end. Enabled with the `gui` feature.
 
+mod checksum;
+mod hosts;
 mod logic;
+mod navigation;
 mod message;
 mod theme;
 mod view;
@@ -23,6 +26,7 @@ use iced::{Animation, Element, Subscription, Task, Theme};
 use iced::animation::Easing;
 use logic::{ConfirmPrompt, Pending};
 use message::Message;
+use navigation::Page;
 use raw_window_handle::RawWindowHandle;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,9 +34,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub struct App {
+    page: Page,
+    compact: bool,
+    link_query: String,
+    lifetime: (u64, u64),
+    hosts: hosts::State,
+    checksums: checksum::State,
     window_id: Option<window::Id>,
     elevated: bool,
     settings: Vec<SettingState>,
+    nvidia: crate::nvidia::Status,
     expanded: [bool; SettingId::ALL.len()],
     status: String,
     status_ok: bool,
@@ -64,7 +75,6 @@ pub struct App {
     force_quit: bool,
     cleanup_days: Vec<DayTotals>,
     tray_action_report: bool,
-    show_settings: bool,
     /// Shared confirm modal for toggles, clears, and bulk actions.
     confirm: Option<ConfirmPrompt>,
     theme_pref: ThemePref,
@@ -160,9 +170,10 @@ impl App {
             window_id: None,
             elevated,
             settings,
+            nvidia: crate::nvidia::status(),
             expanded: [false; SettingId::ALL.len()],
             status: if elevated {
-                "Ready. Verify status re-reads live ON/OFF from Windows (does not change anything)."
+                "Ready"
                     .into()
             } else {
                 "Not elevated — Verify status is read-only; changes need Administrator.".into()
@@ -171,9 +182,9 @@ impl App {
             pending: None,
             verify_stamp: crate::win_cmd::local_stamp(),
             verify_highlight_until: None,
-            hide_verify: false,
-            hide_log_details: false,
-            hide_temp_details: false,
+            hide_verify: true,
+            hide_log_details: true,
+            hide_temp_details: true,
             setting_anims: std::array::from_fn(|_| Self::accordion_anim(false)),
             anim_now: Instant::now(),
             integration: maintenance::read_integration(),
@@ -192,7 +203,12 @@ impl App {
             force_quit: false,
             cleanup_days: cleanup_history::daily_totals(14),
             tray_action_report: false,
-            show_settings: false,
+            page: Page::Overview,
+            compact: false,
+            link_query: String::new(),
+            lifetime: cleanup_history::lifetime_totals(),
+            hosts: hosts::State::default(),
+            checksums: checksum::State::default(),
             confirm: None,
             theme_pref: prefs::theme_pref(),
             wake_flag: Arc::new(AtomicBool::new(false)),
@@ -262,7 +278,34 @@ impl App {
         }
 
         match message {
-            Message::PollTray => self.poll_tray_commands(),
+            Message::PollTray => {
+                self.checksums.poll();
+                self.poll_tray_commands();
+            }
+            Message::Compact(compact) => self.compact = compact,
+            Message::SearchLinks(query) => {
+                self.link_query = query;
+                return iced::widget::operation::snap_to("page", iced::widget::scrollable::RelativeOffset::START);
+            }
+            Message::Navigate(page) => {
+                if self.page == page { return Task::none(); }
+                self.page = page;
+                let reset = iced::widget::operation::snap_to("page", iced::widget::scrollable::RelativeOffset::START);
+                match page {
+                    Page::Hosts => return Task::batch([reset, self.hosts.validate()]),
+                    Page::Nvidia => self.nvidia = crate::nvidia::status(),
+                    Page::Settings => {
+                        self.integration = maintenance::read_integration();
+                        self.cleanup_schedule = cleanup_schedule::read_state();
+                    }
+                    _ => {}
+                }
+                return reset;
+            }
+            Message::ValidateHosts => return self.hosts.validate(),
+            Message::OpenHosts => self.hosts.open(),
+            Message::HostsResult(result) => self.hosts.finish(result),
+            Message::Checksum(action) => return self.checksums.update(action).map(Message::Checksum),
             Message::AnimTick(now) => {
                 self.anim_now = now;
             }
@@ -284,18 +327,16 @@ impl App {
             }
             Message::Verify => self.pending = Some(Pending::Verify),
             Message::TurnAllOff => self.ask_confirm(
-                "Turn all telemetry OFF?",
-                "Block every telemetry / diagnostic setting this app controls.\n\n\
-                 Each switch will be set to OFF (not collecting).",
-                "Turn all OFF",
+                "Turn Windows telemetry OFF?",
+                "Block the Windows diagnostic settings. NVIDIA settings will stay unchanged.",
+                "Windows OFF",
                 true,
                 Pending::All { active: false },
             ),
             Message::TurnAllOn => self.ask_confirm(
-                "Turn all telemetry ON?",
-                "Allow every telemetry / diagnostic setting this app controls.\n\n\
-                 Each switch will be set to ON (collecting / allowed).",
-                "Turn all ON",
+                "Turn Windows telemetry ON?",
+                "Allow the Windows diagnostic settings. NVIDIA settings will stay unchanged.",
+                "Windows ON",
                 false,
                 Pending::All { active: true },
             ),
@@ -306,12 +347,6 @@ impl App {
                     self.status_ok = false;
                 }
             },
-            Message::ShowSettings => {
-                self.show_settings = true;
-                self.integration = maintenance::read_integration();
-                self.cleanup_schedule = cleanup_schedule::read_state();
-            }
-            Message::CloseSettings => self.show_settings = false,
             Message::SetTheme(pref) => {
                 if let Err(e) = prefs::set_theme_pref(pref) {
                     self.status = format!("Could not save theme: {e}");
@@ -404,7 +439,7 @@ impl App {
             Message::HideLogDetails(hide) => self.hide_log_details = hide,
             Message::HideTempDetails(hide) => self.hide_temp_details = hide,
             Message::RefreshDashboard => {
-                self.refresh();
+                self.run_verify();
                 self.refresh_cleanup_history();
             }
             Message::RefreshLogStatus => {
@@ -444,6 +479,35 @@ impl App {
                 );
                 self.status_ok = true;
             }
+            Message::PollNvidia => self.nvidia = crate::nvidia::status(),
+            Message::RefreshNvidia => {
+                self.nvidia = crate::nvidia::status();
+                self.status = format!("NVIDIA settings refreshed at {}.", crate::win_cmd::local_stamp());
+                self.status_ok = true;
+            }
+            Message::SetService(service, mode) => {
+                use crate::nvidia::Startup;
+                let action = match mode {
+                    Startup::Disabled => "Stop the service and disable startup",
+                    Startup::Automatic => "Set automatic startup and start the service",
+                    Startup::Manual => "Set manual startup without starting the service",
+                    _ => return Task::none(),
+                };
+                self.ask_confirm(
+                    format!("Change NVIDIA {}?", service.title()),
+                    format!("{action}?\n\n{}", service.impact()),
+                    "Apply change",
+                    mode == Startup::Disabled,
+                    Pending::Service(service, mode),
+                );
+            }
+            Message::SetNvtopps(on) => self.ask_confirm(
+                if on { "Restore NVIDIA NvTopps?" } else { "Disable NVIDIA NvTopps?" },
+                crate::nvidia::WARNING,
+                if on { "Restore and restart" } else { "Disable and restart" },
+                true,
+                Pending::Nvtopps(on),
+            ),
             Message::ToggleSetting { id, active } => {
                 if active {
                     self.ask_confirm(
@@ -480,7 +544,6 @@ impl App {
                 if let Some(slot) = self.settings.iter_mut().find(|s| s.id == id) {
                     *slot = fresh.clone();
                 }
-                self.hide_verify = false;
                 self.verify_stamp = crate::win_cmd::local_stamp();
                 self.verify_highlight_until =
                     Some(self.anim_now + Duration::from_millis(1800));
@@ -659,7 +722,19 @@ impl App {
             time::every(Duration::from_millis(200)).map(|_| Message::PollTray),
             window::close_requests().map(|_| Message::WindowClose),
             window::open_events().map(Message::WindowOpened),
+            window::resize_events().map(|(_, size)| Message::Compact(size.width < 800.0)),
         ];
+        if self.page == Page::Checksums && !self.show_disclaimer && self.confirm.is_none() {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::FileDropped(path)) => {
+                    Some(Message::Checksum(checksum::Action::DropFile(path)))
+                }
+                _ => None,
+            }));
+        }
+        if self.page == Page::Nvidia {
+            subs.push(time::every(Duration::from_secs(5)).map(|_| Message::PollNvidia));
+        }
         if self.any_accordion_animating() || self.verify_highlight_active() {
             subs.push(window::frames().map(Message::AnimTick));
         }
@@ -692,7 +767,7 @@ pub fn run() -> iced::Result {
         .subscription(App::subscription)
         .theme(App::theme)
         .window(window::Settings {
-            size: iced::Size::new(760.0, 900.0),
+            size: iced::Size::new(1060.0, 780.0),
             min_size: Some(iced::Size::new(420.0, 520.0)),
             icon,
             // Handle X ourselves so we can hide to tray instead of exiting.

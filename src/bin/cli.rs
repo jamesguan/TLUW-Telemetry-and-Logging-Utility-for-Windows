@@ -13,6 +13,7 @@ use telemetry_logging_utility::disclaimer;
 use telemetry_logging_utility::identity;
 use telemetry_logging_utility::log_cleanup;
 use telemetry_logging_utility::maintenance;
+use telemetry_logging_utility::nvidia;
 use telemetry_logging_utility::system_links;
 use telemetry_logging_utility::telemetry::{
     self, apply, apply_all, ensure_elevated, read_all, read_one, SettingId,
@@ -41,6 +42,11 @@ struct Cli {
 enum Commands {
     /// Show current ON/OFF status for each setting (default)
     Status,
+
+    /// Inspect NVIDIA logging, or set plugin loading (off/on restarts Display Container)
+    Nvtopps {
+        state: Option<OnOff>,
+    },
 
     /// List setting ids usable with `set` / `explain`
     List,
@@ -227,6 +233,20 @@ fn main() -> ExitCode {
 fn run(command: Commands, no_elevate: bool) -> Result<(), String> {
     match command {
         Commands::Status => cmd_status(),
+        Commands::Nvtopps { state } => {
+            if let Some(state) = state {
+                require_admin(no_elevate)?;
+                println!("{}", nvidia::set_logging(state.active())?);
+            }
+            let status = nvidia::status();
+            println!("NVIDIA NvTopps: {}", status.label());
+            println!("{} · {}", nvidia::LOG, status.log);
+            for (service, mode, state) in status.services {
+                println!("{}: {state} · {}", service.title(), mode.label());
+            }
+            println!("{}", nvidia::WARNING);
+            Ok(())
+        }
         Commands::List => {
             cmd_list();
             Ok(())
@@ -690,6 +710,7 @@ fn cmd_status() -> Result<(), String> {
     println!();
     println!("OFF = blocked/privacy   ON = collecting/allowed");
     println!("Tip: tluw disable | enable | set <id> on|off");
+    println!("Application logging (separate): tluw nvtopps [on|off]");
     Ok(())
 }
 

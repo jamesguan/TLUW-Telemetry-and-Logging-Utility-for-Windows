@@ -157,13 +157,12 @@ pub struct SettingState {
 }
 
 pub fn is_elevated() -> bool {
-    win_cmd::command("net")
-        .arg("session")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    // Check the current token even when the Windows Server service is stopped.
+    #[link(name = "shell32")]
+    extern "system" {
+        fn IsUserAnAdmin() -> i32;
+    }
+    unsafe { IsUserAnAdmin() != 0 }
 }
 
 /// Relaunch this exe elevated (no extra args). Does not wait — for GUI hand-off.

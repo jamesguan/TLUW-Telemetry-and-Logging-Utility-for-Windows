@@ -11,6 +11,8 @@ use super::App;
 
 #[derive(Debug, Clone)]
 pub enum Pending {
+    Nvtopps(bool),
+    Service(crate::nvidia::Service, crate::nvidia::Startup),
     One { id: SettingId, active: bool },
     All { active: bool },
     Verify,
@@ -38,6 +40,7 @@ pub struct ConfirmPrompt {
 impl App {
     pub(super) fn refresh(&mut self) {
         self.settings = telemetry::read_all();
+        self.nvidia = crate::nvidia::status();
     }
 
     pub(super) fn run_verify(&mut self) {
@@ -45,18 +48,17 @@ impl App {
         let off = self.settings.iter().filter(|s| !s.active).count();
         let on = self.settings.iter().filter(|s| s.active).count();
         self.verify_stamp = crate::win_cmd::local_stamp();
-        self.hide_verify = false;
         self.verify_highlight_until =
             Some(self.anim_now + std::time::Duration::from_millis(1800));
         self.status = format!(
-            "Verified at {} — re-read {off} OFF + {on} ON from Windows (registry / services / tasks). \
-             Nothing was changed — see highlighted switches and Verified values.",
+            "Checked Windows at {}   ·   {off} blocked, {on} allowed",
             self.verify_stamp
         );
         self.status_ok = true;
     }
 
     pub(super) fn refresh_cleanup_history(&mut self) {
+        self.lifetime = cleanup_history::lifetime_totals();
         self.cleanup_days = cleanup_history::daily_totals(14);
     }
 
@@ -109,7 +111,7 @@ impl App {
                     }
                 }
             }
-            Pending::ApplyCleanupSchedule(cfg) => {
+            Pending::ApplyCleanupSchedule(ref cfg) => {
                 let needs_task = cfg.is_active() || self.cleanup_schedule.task_registered;
                 if needs_task && !self.elevated {
                     self.status =
@@ -119,7 +121,7 @@ impl App {
                     self.cleanup_schedule = cleanup_schedule::read_state();
                     return;
                 }
-                match cleanup_schedule::apply(&cfg) {
+                match cleanup_schedule::apply(cfg) {
                     Ok(msg) => {
                         self.status = msg;
                         self.status_ok = true;
@@ -316,6 +318,20 @@ impl App {
                 self.refresh_temp_status();
                 self.refresh_cleanup_history();
             }
+            Pending::Service(service, mode) => {
+                let result = service.set_startup(mode);
+                self.status_ok = result.is_ok();
+                self.status = result.unwrap_or_else(|err| err);
+                self.nvidia = crate::nvidia::status();
+                return;
+            }
+            Pending::Nvtopps(on) => {
+                let result = crate::nvidia::set_logging(on);
+                self.status_ok = result.is_ok();
+                self.status = result.unwrap_or_else(|err| err);
+                self.nvidia = crate::nvidia::status();
+                return;
+            }
             Pending::One { id, active } => {
                 if !self.elevated {
                     self.status = "Administrator required to change settings.".into();
@@ -352,9 +368,9 @@ impl App {
                     .collect();
                 if fails.is_empty() {
                     self.status = if active {
-                        "All ON — same as `tluw enable`. Dashboard refreshed.".into()
+                        "Windows ON — same as `tluw enable`. Dashboard refreshed.".into()
                     } else {
-                        "All OFF — same as `tluw disable`. Dashboard refreshed. Reboot recommended."
+                        "Windows OFF — same as `tluw disable`. Dashboard refreshed. Reboot recommended."
                             .into()
                     };
                     self.status_ok = true;
@@ -367,9 +383,20 @@ impl App {
         self.refresh();
         self.refresh_cleanup_history();
         self.integration = maintenance::read_integration();
-        if !self.hide_verify {
-            self.verify_stamp = crate::win_cmd::local_stamp();
+        if self.status_ok {
+            let mismatch = match pending {
+                Pending::SetStartup(want) => self.integration.run_at_startup != want,
+                Pending::SetPostUpdate(want) => self.integration.post_update != want,
+                Pending::One { id, active } => self.settings.iter().any(|s| s.id == id && s.active != active),
+                Pending::All { active } => self.settings.iter().any(|s| s.active != active),
+                _ => false,
+            };
+            if mismatch {
+                self.status = "Verification failed. Windows still reports a different setting.".into();
+                self.status_ok = false;
+            }
         }
+        self.verify_stamp = crate::win_cmd::local_stamp();
     }
 
     pub(super) fn apply_tray_pref(&mut self, enabled: bool) {

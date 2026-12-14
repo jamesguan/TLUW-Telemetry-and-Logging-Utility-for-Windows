@@ -14,9 +14,6 @@ pub struct ThemePaint {
     pub panel: Color,
     pub card: Color,
     pub card_stroke: Color,
-    pub chart_bg: Color,
-    pub chart_grid: Color,
-    pub chart_axis: Color,
     pub text_strong: Color,
     pub text_muted: Color,
     pub track: Color,
@@ -30,11 +27,8 @@ impl ThemePaint {
                 panel: Color::from_rgb(0.11, 0.125, 0.15),
                 card: Color::from_rgb(0.14, 0.165, 0.196),
                 card_stroke: Color::from_rgb(0.204, 0.235, 0.275),
-                chart_bg: Color::from_rgb(0.125, 0.141, 0.165),
-                chart_grid: Color::from_rgb(0.188, 0.212, 0.243),
-                chart_axis: Color::from_rgb(0.216, 0.243, 0.282),
                 text_strong: Color::from_rgb(0.86, 0.882, 0.902),
-                text_muted: Color::from_rgb(0.51, 0.549, 0.588),
+                text_muted: Color::from_rgb(0.69, 0.74, 0.80),
                 track: Color::from_rgb(0.165, 0.188, 0.22),
             }
         } else {
@@ -43,22 +37,11 @@ impl ThemePaint {
                 panel: Color::from_rgb(0.961, 0.969, 0.98),
                 card: Color::WHITE,
                 card_stroke: Color::from_rgb(0.824, 0.847, 0.878),
-                chart_bg: Color::from_rgb(0.925, 0.941, 0.961),
-                chart_grid: Color::from_rgb(0.824, 0.847, 0.878),
-                chart_axis: Color::from_rgb(0.745, 0.776, 0.816),
                 text_strong: Color::from_rgb(0.118, 0.141, 0.173),
-                text_muted: Color::from_rgb(0.392, 0.431, 0.478),
+                text_muted: Color::from_rgb(0.32, 0.38, 0.46),
                 track: Color::from_rgb(0.863, 0.886, 0.918),
             }
         }
-    }
-}
-
-pub fn status_ok_color(dark: bool) -> Color {
-    if dark {
-        Color::from_rgb(0.706, 0.784, 0.706)
-    } else {
-        Color::from_rgb(0.55, 0.706, 0.55)
     }
 }
 
@@ -68,10 +51,6 @@ pub fn status_err_color() -> Color {
 
 pub fn disclaimer_color() -> Color {
     Color::from_rgb(0.627, 0.549, 0.392)
-}
-
-pub fn elevated_ok() -> Color {
-    Color::from_rgb(0.314, 0.706, 0.471)
 }
 
 pub fn elevated_warn() -> Color {
@@ -90,7 +69,7 @@ pub fn off_color(dark: bool) -> Color {
     if dark {
         Color::from_rgb(0.353, 0.745, 0.569)
     } else {
-        Color::from_rgb(0.275, 0.588, 0.431)
+        Color::from_rgb(0.02, 0.46, 0.36)
     }
 }
 
@@ -119,32 +98,19 @@ fn with_status(active: button::Style, hover_bg: Color, status: button::Status) -
             ..active
         },
         button::Status::Disabled => button::Style {
-            background: active
-                .background
-                .map(|b| b.scale_alpha(0.45)),
+            background: active.background.map(|b| b.scale_alpha(0.45)),
             text_color: active.text_color.scale_alpha(0.45),
             ..active
         },
     }
 }
 
-/// Main actions — greenish fill, white label, rounded.
-pub fn btn_primary(theme: &Theme, status: button::Status) -> button::Style {
-    let (bg, hover) = if is_dark(theme) {
-        (
-            Color::from_rgb(0.27, 0.47, 0.35), // ~70,120,90
-            Color::from_rgb(0.33, 0.55, 0.42),
-        )
-    } else {
-        (
-            Color::from_rgb(0.32, 0.52, 0.40),
-            Color::from_rgb(0.26, 0.45, 0.34),
-        )
-    };
-    with_status(rounded(bg, Color::WHITE), hover, status)
+/// Shared accent for primary actions and active tabs.
+pub fn btn_primary(_theme: &Theme, status: button::Status) -> button::Style {
+    let active = rounded(Color::from_rgb8(0, 112, 105), Color::WHITE);
+    with_status(active, Color::from_rgb8(0, 91, 86), status)
 }
 
-/// Complementary actions — muted egui-like chrome, rounded.
 pub fn btn_secondary(theme: &Theme, status: button::Status) -> button::Style {
     let (bg, hover, text, border) = if is_dark(theme) {
         (
@@ -155,8 +121,8 @@ pub fn btn_secondary(theme: &Theme, status: button::Status) -> button::Style {
         )
     } else {
         (
-            Color::from_rgb(0.90, 0.91, 0.93),
-            Color::from_rgb(0.84, 0.86, 0.89),
+            Color::WHITE,
+            Color::from_rgb8(234, 244, 245),
             Color::from_rgb(0.16, 0.18, 0.22),
             Color::from_rgb(0.78, 0.80, 0.84),
         )

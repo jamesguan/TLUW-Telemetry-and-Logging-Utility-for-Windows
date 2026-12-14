@@ -1,6 +1,6 @@
 [package]
 name = "telemetry-logging-utility"
-version = "1.0.0"
+version = "1.3.0"
 edition = "2021"
 description = "CLI and GUI tools to inspect and toggle Windows diagnostic data / telemetry and clear logs"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -28,15 +28,25 @@ required-features = ["gui"]
 [features]
 default = ["cli", "gui"]
 cli = ["dep:clap"]
-gui = ["dep:iced", "dep:tray-icon", "dep:raw-window-handle", "dep:image"]
+gui = ["dep:iced", "dep:tray-icon", "dep:raw-window-handle", "dep:image",
+       "dep:rfd", "dep:sha2", "dep:sha1", "dep:md-5", "dep:pathdiff"]
 
 [dependencies]
+rfd = { version = "0.15", optional = true, default-features = false }
+sha2 = { version = "0.10", optional = true }
+sha1 = { version = "0.10", optional = true }
+md-5 = { version = "0.10", optional = true }
+pathdiff = { version = "0.2", optional = true }
 winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_System_Services"] }
 clap = { version = "4", features = ["derive"], optional = true }
 iced = { version = "0.14", optional = true, features = ["wgpu", "canvas", "image", "tokio"] }
 tray-icon = { version = "0.19", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [build-dependencies]
 winres = "0.1"

@@ -41,6 +41,48 @@ tluw integration
 
 ---
 
+## Windows Tools
+
+### Hosts file
+
+Select **Windows Tools → Hosts file** to scan `C:\Windows\System32\drivers\etc\hosts`. **Open in Notepad** opens the real file. Save any intended edits there, then click **Validate config** to compare mappings with the previous successful scan in this session. Closing the app clears that history. The scanner never edits the file or makes network requests.
+
+The report checks IPv4 and IPv6 addresses, hostname syntax, duplicate entries, conflicting addresses, localhost redirection and overrides of selected update, login and payment domains. Review flags against your intended setup. The rules cannot establish who changed a file or detect every harmful mapping. Each section shows up to 50 findings. Scans are limited to 16 MiB and 250,000 mappings.
+
+### Checksums
+
+Open **Windows Tools → Checksums** in the GUI. Choose one file and paste the publisher's expected hash, then click **Verify**. The validator recognizes SHA256, SHA512, SHA384, SHA1 and MD5 by length. Use SHA256 for new lists.
+
+For a batch, choose files, select an algorithm and click **Calculate**. **Save list** writes a new UTF-8 file on the same drive using relative paths. **Open list** accepts lines like `<hex digest> *filename` or `<hex digest>  filename`, up to 8 MiB and 10,000 entries. Check the paths before verifying. A match confirms integrity against the supplied digest, not whether a file is safe.
+
+You can also drop files or a single .md5, .sha1, .sha256, .sha384 or .sha512 list onto the tab. Use the file pickers if Windows blocks drag and drop into the elevated app.
+
+## NVIDIA application logging
+
+Select **NVIDIA** in the sidebar or the compact page picker. This page refreshes every five seconds. Changes require Administrator rights. Windows bulk controls and post-update automation leave NVIDIA settings alone.
+
+```powershell
+tluw nvtopps       # Inspect plugin policy, log size and optional service startup modes
+tluw nvtopps off   # Block plugin loading and restart NVIDIA Display Container LS
+tluw nvtopps on    # Remove the override and restart the service
+```
+
+This unofficial workaround sets `DisableLoad` (DWORD) to `1` under
+`HKLM\SYSTEM\CurrentControlSet\Services\NVDisplay.ContainerLocalSystem\Parameters\LocalSystem_nvtopps`.
+Restore deletes only that value. The utility checks for the plugin before applying the block.
+Changes force a service restart, which can interrupt NVIDIA features. Keep Display Container LS enabled.
+Recheck after driver updates, which may reset the override.
+
+**Verify disk writes** in Resource Monitor (`tluw open resource-monitor`). On the Disk tab, compare idle writes before and after for
+`NVDisplay.Container.exe`, `nvcontainer.exe` and `FvContainer.System.exe`.
+Inspect `C:\ProgramData\NVIDIA Corporation\nvtopps\nct\nvlog.nvlgstg`. Refresh shows a size snapshot.
+An unchanged size alone cannot rule out overwrites. ON means loading is allowed.
+
+**Optional services** show running state separately from startup mode. Disable stops the selected service and sets startup to Disabled. Record the original mode first. Set manual permits on-demand startup. Start automatically also starts the service immediately.
+Telemetry Container can be absent even when the NVIDIA App telemetry plugin is installed. Disabling LocalSystem Container affects the whole host, including other NVIDIA App features. NetworkService Container can affect online features. FrameView supports performance monitoring.
+In Installed apps, review NVIDIA App and FrameView SDK if unused. Keep the graphics driver and Control Panel,
+PhysX for older games and HD Audio for HDMI or DisplayPort audio.
+
 ## How to build (developers)
 
 Requires [Rust](https://rustup.rs/).
@@ -92,6 +134,8 @@ Installer options (feature tree):
 ## How to run
 
 ### GUI
+
+Start on **Overview** for Windows telemetry status, cleanup history and quick links to checksums and the hosts file. Use **Telemetry** to review or change collection settings. **Cleanup** separates opening a location from clearing it. **System shortcuts** searches built-in tools by name or description. Appearance, automation and tray preferences are under **Settings**. Below 800 pixels wide the sidebar becomes a page picker.
 
 ```powershell
 .\target\release\tluw-gui.exe
@@ -191,7 +235,7 @@ Repo: https://github.com/jamesguan/TLUW-Telemetry-and-Logging-Utility-for-Window
 - Post-update re-apply cannot catch every Microsoft reset; the logon backup helps after feature updates.
 - Windows Home may ignore some policy keys.
 - Reboot after a full lockdown is recommended.
-- GUI **Dashboard** shows telemetry ON/OFF chips and daily GB freed by log/temp clears (`tluw history`).
+- **Overview** shows allowed and blocked settings and a breakdown of log and temporary file cleanup. Hover over a bar for daily totals (`tluw history`).
 - Optional **system tray** (Automation): close hides to tray; right-click for Open / Disable telemetry / Clear safe logs / Quit.
 
 ## Disclaimer / liability

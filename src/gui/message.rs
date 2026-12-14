@@ -8,6 +8,13 @@ use iced::window;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Navigate(super::navigation::Page),
+    Compact(bool),
+    SearchLinks(String),
+    ValidateHosts,
+    OpenHosts,
+    HostsResult(Result<std::sync::Arc<super::hosts::Report>, String>),
+    Checksum(super::checksum::Action),
     PollTray,
     AnimTick(Instant),
     WindowClose,
@@ -17,8 +24,7 @@ pub enum Message {
     TurnAllOff,
     TurnAllOn,
     RestartElevated,
-    ShowSettings,
-    CloseSettings,
+    SetService(crate::nvidia::Service, crate::nvidia::Startup),
     SetTheme(ThemePref),
     SetStartup(bool),
     SetPostUpdate(bool),
@@ -42,6 +48,9 @@ pub enum Message {
     /// User flipped a setting switch to `active` (ON = collecting).
     ToggleSetting { id: SettingId, active: bool },
     VerifyOne(SettingId),
+    SetNvtopps(bool),
+    RefreshNvidia,
+    PollNvidia,
     ToggleExpand(usize),
     HideVerify(bool),
     HideLogDetails(bool),
