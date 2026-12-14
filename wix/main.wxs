@@ -23,7 +23,7 @@
 
         <Package Id='*'
             Keywords='Installer'
-            Description='Toggle Windows diagnostic / telemetry settings and clear logs (CLI + GUI)'
+            Description='Manage Windows telemetry, clear logs, verify checksums and review the hosts file'
             Manufacturer='Chillcoders LLC'
             InstallerVersion='450'
             Languages='1033'
@@ -174,7 +174,7 @@
         <Feature
             Id='Binaries'
             Title='Application'
-            Description='CLI + GUI binaries'
+            Description='CLI and GUI with checksum and hosts file validation'
             Level='1'
             ConfigurableDirectory='APPLICATIONFOLDER'
             AllowAdvertise='no'

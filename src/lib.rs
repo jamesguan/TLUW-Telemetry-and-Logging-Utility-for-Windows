@@ -27,6 +27,7 @@ pub mod disclaimer;
 pub mod identity;
 pub mod log_cleanup;
 pub mod maintenance;
+pub mod nvidia;
 pub mod prefs;
 pub mod single_instance;
 pub mod system_links;

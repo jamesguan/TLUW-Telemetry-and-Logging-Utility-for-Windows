@@ -30,6 +30,18 @@ enum LinkKind {
 
 pub const ALL: &[SystemLink] = &[
     SystemLink {
+        id: "resource-monitor",
+        title: "Resource Monitor",
+        description: "Inspect per-process file writes on the Disk tab.",
+        kind: LinkKind::Exe { name: "resmon.exe", args: "" },
+    },
+    SystemLink {
+        id: "installed-apps",
+        title: "Installed apps",
+        description: "Review optional application components in Windows Settings.",
+        kind: LinkKind::SettingsUri("ms-settings:appsfeatures"),
+    },
+    SystemLink {
         id: "event-viewer",
         title: "Event Viewer",
         description: "System, Application, and Security event logs (eventvwr.msc).",

@@ -1,53 +1,38 @@
 //! View rendering for the iced GUI.
 
+use super::navigation::{bold, Page};
 use crate::cleanup_history::{self, DayTotals};
 use crate::cleanup_schedule::{self, CleanupInterval};
 use crate::disclaimer;
-use crate::identity;
 use crate::log_cleanup;
 use crate::prefs::{self, ThemePref};
 use crate::system_links;
 use crate::telemetry::SettingState;
 use crate::temp_cleanup;
-use iced::mouse;
-use iced::widget::canvas::{self, Cache, Canvas, Frame, Geometry, Path, Stroke, Text};
+use iced::time::Instant;
 use iced::widget::{
     button, checkbox, column, container, opaque, row, rule, scrollable, stack, table, text,
     toggler, Button, Column, Row, Space,
 };
-use iced::{
-    alignment, Alignment, Animation, Color, Element, Event, Length, Pixels, Point, Rectangle, Size,
-    Theme,
-};
-use iced::time::Instant;
+use iced::{alignment, Alignment, Animation, Color, Element, Length, Theme};
 
 use super::message::Message;
 use super::theme::{
-    self, disclaimer_color, elevated_ok, elevated_warn, off_color, on_color, status_err_color,
-    status_ok_color, ThemePaint,
+    self, disclaimer_color, elevated_warn, off_color, on_color, status_err_color, ThemePaint,
 };
 use super::App;
 
-const SECTION_PAD: u16 = 10;
+const SECTION_PAD: u16 = 18;
 
-fn primary_btn<'a>(
-    label: impl Into<Element<'a, Message>>,
-    msg: Message,
-) -> Button<'a, Message> {
+fn primary_btn<'a>(label: impl Into<Element<'a, Message>>, msg: Message) -> Button<'a, Message> {
     button(label).style(theme::btn_primary).on_press(msg)
 }
 
-fn secondary_btn<'a>(
-    label: impl Into<Element<'a, Message>>,
-    msg: Message,
-) -> Button<'a, Message> {
+fn secondary_btn<'a>(label: impl Into<Element<'a, Message>>, msg: Message) -> Button<'a, Message> {
     button(label).style(theme::btn_secondary).on_press(msg)
 }
 
-fn danger_btn<'a>(
-    label: impl Into<Element<'a, Message>>,
-    msg: Message,
-) -> Button<'a, Message> {
+fn danger_btn<'a>(label: impl Into<Element<'a, Message>>, msg: Message) -> Button<'a, Message> {
     button(label).style(theme::btn_danger).on_press(msg)
 }
 
@@ -61,7 +46,7 @@ fn section<'a>(content: Column<'a, Message>) -> Element<'a, Message> {
 
 fn section_with_flash<'a>(content: Column<'a, Message>, flash: f32) -> Element<'a, Message> {
     let flash = flash.clamp(0.0, 1.0);
-    container(content.spacing(8).width(Length::Fill))
+    container(content.spacing(11).width(Length::Fill))
         .width(Length::Fill)
         .padding(SECTION_PAD)
         .style(move |theme: &Theme| {
@@ -71,11 +56,7 @@ fn section_with_flash<'a>(content: Column<'a, Message>, flash: f32) -> Element<'
                     Color::from_rgb(0.2, 0.23, 0.27),
                     1.0,
                 ),
-                _ => (
-                    Color::from_rgb(0.94, 0.945, 0.95),
-                    Color::from_rgb(0.82, 0.85, 0.88),
-                    1.0,
-                ),
+                _ => (Color::WHITE, Color::from_rgb(0.82, 0.85, 0.88), 1.0),
             };
             let (border_color, border_width) = if flash > 0.01 {
                 let accent = Color::from_rgb(0.28, 0.72, 0.45);
@@ -96,7 +77,7 @@ fn section_with_flash<'a>(content: Column<'a, Message>, flash: f32) -> Element<'
                 border: iced::Border {
                     color: border_color,
                     width: border_width,
-                    radius: 6.0.into(),
+                    radius: 12.0.into(),
                 },
                 ..Default::default()
             }
@@ -105,7 +86,9 @@ fn section_with_flash<'a>(content: Column<'a, Message>, flash: f32) -> Element<'
 }
 
 fn small_btn<'a>(label: &'a str, msg: Message) -> Element<'a, Message> {
-    secondary_btn(text(label).size(12), msg).into()
+    secondary_btn(text(label).size(13), msg)
+        .padding([7, 12])
+        .into()
 }
 
 fn wrap_row<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
@@ -116,43 +99,6 @@ fn wrap_row<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
         .into()
 }
 
-/// Aligned Target / Count / Size table for cleanup status lists.
-#[derive(Clone)]
-struct StatRow {
-    target: String,
-    count: String,
-    size: String,
-}
-
-fn stats_table<'a>(rows: Vec<StatRow>) -> Element<'a, Message> {
-    table(
-        [
-            table::column(text("Target").size(11), |r: StatRow| {
-                text(r.target).size(11).font(iced::Font::MONOSPACE)
-            })
-            .width(Length::FillPortion(5)),
-            table::column(text("Count").size(11), |r: StatRow| {
-                text(r.count).size(11).font(iced::Font::MONOSPACE)
-            })
-            .width(Length::FillPortion(2))
-            .align_x(alignment::Horizontal::Right),
-            table::column(text("Size").size(11), |r: StatRow| {
-                text(r.size).size(11).font(iced::Font::MONOSPACE)
-            })
-            .width(Length::FillPortion(3))
-            .align_x(alignment::Horizontal::Right),
-        ],
-        rows,
-    )
-    .width(Length::Fill)
-    .padding_x(6)
-    .padding_y(4)
-    .separator_x(0)
-    .separator_y(1)
-    .into()
-}
-
-/// Aligned Setting / State / Value table for the verify panel.
 #[derive(Clone)]
 struct VerifyRow {
     setting: String,
@@ -217,7 +163,8 @@ fn accordion<'a>(
         .align_y(Alignment::Center)
         .width(Length::Fill),
     )
-    .style(theme::btn_secondary)
+    .style(button::text)
+    .padding(0)
     .width(Length::Fill)
     .on_press(toggle);
 
@@ -254,23 +201,82 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .into();
     }
 
-    let body = column![
-        header(app),
-        scrollable(main_scroll(app))
-            .id("main_scroll")
-            .height(Length::Fill)
-            .width(Length::Fill),
-        footer(app),
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill);
-
-    // Always use a stack so opening settings/confirm does not remount the
-    // scrollable (that was resetting scroll offset under the user's feet).
-    let mut layers = vec![body.into()];
-    if app.show_settings {
-        layers.push(opaque(settings_overlay(app)));
+    let paint = ThemePaint::get(app.is_dark());
+    let pad = if app.compact { 14 } else { 26 };
+    let mut top = row![text(app.page.label())
+        .size(27)
+        .font(bold())
+        .width(Length::Fill)]
+    .align_y(Alignment::Center);
+    if app.page == Page::Overview {
+        if !app.compact {
+            top = top.push(nvidia_badge(app)).push(Space::new().width(18));
+        }
+        top = top.push(
+            secondary_btn(text("Refresh").size(14), Message::RefreshDashboard).padding([8, 16]),
+        );
     }
+    let page: Element<'_, Message> = match app.page {
+        Page::Overview => dashboard(app),
+        Page::Telemetry => {
+            let mut body = column![primary_actions(app)].spacing(12);
+            for (idx, state) in app.settings.iter().enumerate() {
+                body = body.push(setting_card(app, idx, state));
+            }
+            body.push(verify_panel(app)).into()
+        }
+        Page::Cleanup => column![clear_logs_section(app), temp_section(app)]
+            .spacing(16)
+            .into(),
+        Page::Nvidia => section(column![nvidia_section(app)]),
+        Page::Checksums => app.checksums.view(app.is_dark()).map(Message::Checksum),
+        Page::Hosts => app.hosts.view(app.is_dark()),
+        Page::Shortcuts => links_section(app),
+        Page::Settings => column![
+            section(column![settings_body(app)]),
+            section(column![
+                text(crate::identity::PRODUCT_NAME).font(bold()).size(15),
+                text(format!(
+                    "Version {}   ·   {}",
+                    env!("CARGO_PKG_VERSION"),
+                    if app.elevated {
+                        "Administrator"
+                    } else {
+                        "Standard user"
+                    }
+                ))
+                .size(13),
+                text(disclaimer::SHORT).size(13),
+                wrap_row(vec![
+                    small_btn("View disclaimer", Message::ShowDisclaimer),
+                    small_btn("Minimize to tray", Message::MinimizeToTray),
+                    small_btn("Quit app", Message::Quit)
+                ])
+            ])
+        ]
+        .spacing(16)
+        .into(),
+    };
+    let content = column![
+        container(top)
+            .padding(iced::Padding::new(pad as f32).bottom(15))
+            .width(Length::Fill),
+        scrollable(
+            container(page)
+                .width(Length::Fill)
+                .padding(iced::Padding::new(pad as f32).top(0))
+        )
+        .id("page")
+        .height(Length::Fill)
+        .width(Length::Fill),
+        footer(app)
+    ]
+    .height(Length::Fill)
+    .width(Length::Fill);
+    let body = super::navigation::layout(app, content.into());
+    let mut layers = vec![container(body)
+        .style(move |_| container::Style::from(paint.panel))
+        .into()];
     if app.confirm.is_some() {
         layers.push(opaque(confirm_overlay(app)));
     }
@@ -280,158 +286,53 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-fn header(app: &App) -> Element<'_, Message> {
-    let elev_label = if app.elevated {
-        text("Administrator").size(12).color(elevated_ok())
-    } else {
-        text("Not elevated (read-only)")
-            .size(12)
-            .color(elevated_warn())
-    };
-
-    let mut actions: Vec<Element<Message>> = vec![elev_label.into()];
-    actions.push(small_btn("Minimize to tray", Message::MinimizeToTray));
-    actions.push(
-        secondary_btn(text("⚙").size(16), Message::ShowSettings)
-            .into(),
-    );
-    actions.push(danger_btn(text("Quit").size(12), Message::Quit).into());
-
-    let primary = primary_actions(app);
-
-    container(
-        column![
-            text(identity::PRODUCT_NAME).size(18),
-            wrap_row(actions),
-            text(
-                "GUI helper over the same commands as tluw.exe \
-                 (status / disable / enable / set). Each switch is ON = collecting."
-            )
-            .size(12)
-            .color(Color::from_rgb(0.55, 0.55, 0.6)),
-            primary,
-            rule::horizontal(1),
-        ]
-        .spacing(6)
-        .width(Length::Fill),
-    )
-    .width(Length::Fill)
-    .padding([6, SECTION_PAD])
-    .into()
-}
-
 fn primary_actions(app: &App) -> Element<'_, Message> {
-    let mut items: Vec<Element<Message>> =
-        vec![primary_btn("Verify status", Message::Verify).into()];
-
+    let mut buttons = vec![primary_btn("Verify status", Message::Verify).into()];
     if app.elevated {
-        items.push(primary_btn("Turn all OFF", Message::TurnAllOff).into());
-        items.push(secondary_btn("Turn all ON", Message::TurnAllOn).into());
+        buttons.push(secondary_btn("Block all", Message::TurnAllOff).into());
+        buttons.push(secondary_btn("Allow all", Message::TurnAllOn).into());
     } else {
-        items.push(primary_btn("Restart as Administrator", Message::RestartElevated).into());
+        buttons.push(primary_btn("Restart as administrator", Message::RestartElevated).into());
     }
-
-    column![
-        wrap_row(items),
-        text(
-            "Verify status re-reads live ON/OFF from Windows (registry, services, tasks). \
-             It does not change settings — switches and Verified values refresh and highlight."
-        )
-        .size(11)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
-        text("OFF = privacy / blocked    ·    ON = collecting / allowed")
-            .size(11)
-            .color(Color::from_rgb(0.55, 0.55, 0.6)),
-    ]
-    .spacing(4)
-    .width(Length::Fill)
-    .into()
+    section(column![
+        text("Windows data collection").size(18).font(bold()),
+        text("An enabled switch allows collection. Bulk actions affect only the Windows settings on this page.").size(14),
+        wrap_row(buttons)
+    ])
 }
 
 fn footer(app: &App) -> Element<'_, Message> {
-    let dark = app.is_dark();
-    let status_color = if app.status_ok {
-        status_ok_color(dark)
+    let p = ThemePaint::get(app.is_dark());
+    let color = if app.status_ok {
+        p.text_muted
     } else {
         status_err_color()
     };
-
-    let mut accept_items: Vec<Element<Message>> = vec![
-        text(disclaimer::SHORT)
-            .size(11)
-            .color(disclaimer_color())
-            .into(),
-        small_btn("Full disclaimer", Message::ShowDisclaimer),
-    ];
-    if let Some(rec) = disclaimer::read_record() {
-        if !rec.accepted_at.is_empty() {
-            accept_items.push(
-                text(format!("Accepted: {}", rec.accepted_at))
-                    .size(11)
-                    .color(Color::from_rgb(0.55, 0.55, 0.6))
-                    .into(),
-            );
-        }
-    }
-
-    container(
-        column![
-            text(&app.status).size(12).color(status_color),
-            wrap_row(accept_items),
-            text("CLI: tluw status | disable | enable | set <id> on|off | disclaimer")
-                .size(11)
-                .color(Color::from_rgb(0.55, 0.55, 0.6)),
+    let mut bar =
+        row![
+            container(scrollable(text(&app.status).size(13).color(color)).width(Length::Fill))
+                .max_height(50)
+                .width(Length::Fill)
         ]
-        .spacing(4)
-        .width(Length::Fill),
-    )
-    .width(Length::Fill)
-    .padding([6, SECTION_PAD])
-    .into()
-}
-
-fn main_scroll(app: &App) -> Element<'_, Message> {
-    let flash = app.verify_flash();
-    let mut col = Column::new().spacing(10).width(Length::Fill);
-    col = col.push(dashboard(app));
-    if flash > 0.01 {
-        col = col.push(
-            container(
-                text(
-                    "Updated from Windows: telemetry switches · Verified values table \
-                     (read-only check — nothing was changed)",
-                )
-                .size(12)
-                .color(Color::from_rgb(0.22, 0.55, 0.35)),
+        .align_y(Alignment::Center)
+        .spacing(10);
+    if !app.compact {
+        bar = bar
+            .push(
+                button(text("Minimize to tray").size(13))
+                    .style(button::text)
+                    .on_press(Message::MinimizeToTray),
             )
-            .width(Length::Fill)
-            .padding([8, 10])
-            .style(move |_| container::Style {
-                background: Some(iced::Background::Color(Color::from_rgba(
-                    0.28,
-                    0.72,
-                    0.45,
-                    0.12 + 0.10 * flash,
-                ))),
-                border: iced::Border {
-                    color: Color::from_rgba(0.28, 0.72, 0.45, 0.35 + 0.45 * flash),
-                    width: 1.0,
-                    radius: 6.0.into(),
-                },
-                ..Default::default()
-            }),
-        );
+            .push(
+                button(text("Quit").size(13))
+                    .style(button::text)
+                    .on_press(Message::Quit),
+            );
     }
-    // Always reserve the verify accordion header so Verify doesn't shove the page.
-    col = col.push(verify_panel(app));
-    for (idx, state) in app.settings.iter().enumerate() {
-        col = col.push(setting_card(app, idx, state));
-    }
-    col = col.push(clear_logs_section(app));
-    col = col.push(temp_section(app));
-    col = col.push(links_section(app));
-    container(col.padding(SECTION_PAD))
+    container(bar)
         .width(Length::Fill)
+        .padding([7, 16])
+        .style(move |_| container::Style::from(p.card))
         .into()
 }
 
@@ -460,9 +361,9 @@ fn disclaimer_view(_app: &App) -> Element<'_, Message> {
 
     container(
         column![
-            text("Disclaimer & liability waiver").size(20),
+            text("Disclaimer & liability waiver").size(24).font(bold()),
             text(disclaimer::SHORT).size(13).color(disclaimer_color()),
-            scrollable(text(disclaimer::FULL).size(11).font(iced::Font::MONOSPACE))
+            scrollable(text(disclaimer::FULL).size(14))
                 .height(Length::Fill)
                 .width(Length::Fill),
             actions,
@@ -477,65 +378,21 @@ fn disclaimer_view(_app: &App) -> Element<'_, Message> {
     .into()
 }
 
-fn settings_overlay(app: &App) -> Element<'_, Message> {
-    container(
-        container(
-            column![
-                text("Settings").size(18),
-                text(
-                    "Preferences that stay out of the way — startup, cleanup schedule, \
-                     post-update lockdown, and tray."
-                )
-                .size(12)
-                .color(Color::from_rgb(0.55, 0.55, 0.6)),
-                scrollable(settings_body(app))
-                    .height(Length::Fixed(420.0))
-                    .width(Length::Fill),
-                rule::horizontal(1),
-                row![
-                    Space::new().width(Length::Fill),
-                    secondary_btn("Close", Message::CloseSettings),
-                ]
-                .width(Length::Fill),
-            ]
-            .spacing(8)
-            .width(Length::Fill)
-            .padding(16),
-        )
-        .width(Length::Fixed(520.0))
-        .style(|theme: &Theme| container::Style {
-            background: Some(iced::Background::Color(match theme {
-                Theme::Dark => Color::from_rgb(0.14, 0.16, 0.19),
-                _ => Color::WHITE,
-            })),
-            border: iced::Border {
-                color: Color::from_rgb(0.5, 0.5, 0.55),
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        }),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .center_x(Length::Fill)
-    .center_y(Length::Fill)
-    .style(|_| container::Style {
-        background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.45))),
-        ..Default::default()
-    })
-    .into()
-}
-
 fn confirm_overlay(app: &App) -> Element<'_, Message> {
     let Some(prompt) = app.confirm.as_ref() else {
         return Space::new().width(Length::Fill).height(Length::Fill).into();
     };
 
     let action = if prompt.danger {
-        danger_btn(text(prompt.action_label.as_str()).size(13), Message::ConfirmAccept)
+        danger_btn(
+            text(prompt.action_label.as_str()).size(13),
+            Message::ConfirmAccept,
+        )
     } else {
-        primary_btn(text(prompt.action_label.as_str()).size(13), Message::ConfirmAccept)
+        primary_btn(
+            text(prompt.action_label.as_str()).size(13),
+            Message::ConfirmAccept,
+        )
     };
 
     container(
@@ -544,7 +401,7 @@ fn confirm_overlay(app: &App) -> Element<'_, Message> {
                 text(&prompt.title).size(18),
                 text(&prompt.body)
                     .size(13)
-                    .color(Color::from_rgb(0.55, 0.55, 0.6)),
+                    .color(ThemePaint::get(app.is_dark()).text_muted),
                 rule::horizontal(1),
                 row![
                     Space::new().width(Length::Fill),
@@ -581,7 +438,9 @@ fn confirm_overlay(app: &App) -> Element<'_, Message> {
     .center_x(Length::Fill)
     .center_y(Length::Fill)
     .style(|_| container::Style {
-        background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+        background: Some(iced::Background::Color(Color::from_rgba(
+            0.0, 0.0, 0.0, 0.5,
+        ))),
         ..Default::default()
     })
     .into()
@@ -601,22 +460,23 @@ fn settings_body(app: &App) -> Element<'_, Message> {
             pref.label().to_string()
         };
         let btn = if selected {
-            secondary_btn_idle(text(label).size(12)).style(theme::btn_primary)
+            secondary_btn_idle(text(label).size(14))
+                .style(|t, _| theme::btn_primary(t, button::Status::Active))
         } else {
-            secondary_btn(text(label).size(12), Message::SetTheme(pref))
+            secondary_btn(text(label).size(14), Message::SetTheme(pref))
         };
         theme_items.push(btn.into());
     }
 
     let startup = row![
         checkbox(app.integration.run_at_startup).on_toggle(Message::SetStartup),
-        text("Run GUI when Windows starts").size(12),
+        text("Open TLUW when I sign in").size(14),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
     let post = row![
         checkbox(app.integration.post_update).on_toggle(Message::SetPostUpdate),
-        text("Re-apply lockdown after Windows Update (scheduled task)").size(12),
+        text("Re-apply lockdown after Windows Update (scheduled task)").size(14),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -626,9 +486,10 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     for iv in CleanupInterval::ALL {
         let selected = cfg.interval == iv;
         let btn = if selected {
-            secondary_btn_idle(text(iv.label()).size(12)).style(theme::btn_primary)
+            secondary_btn_idle(text(iv.label()).size(14))
+                .style(|t, _| theme::btn_primary(t, button::Status::Active))
         } else {
-            secondary_btn(text(iv.label()).size(12), Message::SetCleanupInterval(iv))
+            secondary_btn(text(iv.label()).size(14), Message::SetCleanupInterval(iv))
         };
         interval_items.push(btn.into());
     }
@@ -642,19 +503,19 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     };
 
     let mut col = column![
-        text("Appearance").size(14),
+        text("Appearance").size(17).font(bold()),
         text("Use the system theme, or lock light/dark for this app.")
-            .size(12)
-            .color(Color::from_rgb(0.55, 0.55, 0.6)),
+            .size(14)
+            .color(ThemePaint::get(app.is_dark()).text_muted),
         wrap_row(theme_items),
         rule::horizontal(1),
-        text("Automation").size(14),
+        text("Automation").size(17).font(bold()),
         text(
             "Optional: open the app at logon, and re-run lockdown after Windows Update \
              (Event ID 19) with a logon backup."
         )
-        .size(12)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
+        .size(14)
+        .color(ThemePaint::get(app.is_dark()).text_muted),
         startup,
         post,
     ]
@@ -663,31 +524,31 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     if !app.elevated {
         col = col.push(
             text("Post-update and cleanup tasks require Administrator.")
-                .size(12)
+                .size(14)
                 .color(elevated_warn()),
         );
     }
 
     col = col.push(rule::horizontal(1));
-    col = col.push(text("Scheduled cleanup").size(14));
+    col = col.push(text("Scheduled cleanup").size(17).font(bold()));
     col = col.push(
         text(
             "Clear selected logs and/or temp on an interval, at logon (startup), \
-             or at session end (logoff). Uses Windows Task Scheduler."
+             or at session end (logoff). Uses Windows Task Scheduler.",
         )
-        .size(12)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
+        .size(14)
+        .color(ThemePaint::get(app.is_dark()).text_muted),
     );
     col = col.push(
         text(schedule_status)
-            .size(11)
-            .color(Color::from_rgb(0.55, 0.55, 0.6)),
+            .size(13)
+            .color(ThemePaint::get(app.is_dark()).text_muted),
     );
-    col = col.push(text("What to clear").size(12));
+    col = col.push(text("What to clear").size(14));
     col = col.push(
         row![
             checkbox(cfg.clear_safe_logs).on_toggle(Message::SetCleanupClearSafe),
-            text("Safe logs").size(12),
+            text("Safe logs").size(14),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -695,7 +556,7 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     col = col.push(
         row![
             checkbox(cfg.clear_all_logs).on_toggle(Message::SetCleanupClearAll),
-            text("All logs (includes Diagnosis / Security)").size(12),
+            text("All logs (includes Diagnosis / Security)").size(14),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -703,41 +564,37 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     col = col.push(
         row![
             checkbox(cfg.clear_temp).on_toggle(Message::SetCleanupClearTemp),
-            text("Temp folders").size(12),
+            text("Temp folders").size(14),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     );
-    col = col.push(text("When").size(12));
+    col = col.push(text("When").size(14));
     col = col.push(
         text("Interval")
-            .size(11)
-            .color(Color::from_rgb(0.55, 0.55, 0.6)),
+            .size(13)
+            .color(ThemePaint::get(app.is_dark()).text_muted),
     );
     col = col.push(wrap_row(interval_items));
     if let Some(next) = cleanup_schedule::describe_next_interval(cfg.interval) {
-        col = col.push(
-            text(next)
-                .size(12)
-                .color(Color::from_rgb(0.35, 0.55, 0.40)),
-        );
+        col = col.push(text(next).size(14).color(Color::from_rgb(0.35, 0.55, 0.40)));
         if let Some(sched) = app.cleanup_schedule.scheduler_next.as_ref() {
             col = col.push(
                 text(format!("Task Scheduler next run: {sched}"))
-                    .size(11)
-                    .color(Color::from_rgb(0.55, 0.55, 0.6)),
+                    .size(13)
+                    .color(ThemePaint::get(app.is_dark()).text_muted),
             );
         }
         col = col.push(
             text("Scheduled runs clear without asking for confirmation.")
-                .size(11)
-                .color(Color::from_rgb(0.55, 0.55, 0.6)),
+                .size(13)
+                .color(ThemePaint::get(app.is_dark()).text_muted),
         );
     }
     col = col.push(
         row![
             checkbox(cfg.on_logon).on_toggle(Message::SetCleanupOnLogon),
-            text("At user logon (startup)").size(12),
+            text("At user logon (startup)").size(14),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -745,7 +602,7 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     col = col.push(
         row![
             checkbox(cfg.on_session_end).on_toggle(Message::SetCleanupOnSessionEnd),
-            text("At session end / logoff (best-effort)").size(12),
+            text("At session end / logoff (best-effort)").size(14),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -753,32 +610,32 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     col = col.push(
         text(
             "True power-off shutdown is not reliably hookable for a user-scoped task; \
-             session end is the practical substitute."
+             session end is the practical substitute.",
         )
-        .size(11)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
+        .size(13)
+        .color(ThemePaint::get(app.is_dark()).text_muted),
     );
     if cfg.is_active() || app.cleanup_schedule.task_registered {
         col = col.push(secondary_btn(
-            text("Disable cleanup schedule").size(12),
+            text("Disable cleanup schedule").size(14),
             Message::DisableCleanupSchedule,
         ));
     }
 
     col = col.push(rule::horizontal(1));
-    col = col.push(text("System tray").size(14));
+    col = col.push(text("System tray").size(17).font(bold()));
     col = col.push(
         text(
             "Closing the window (X) always hides to the tray. Quit exits the app completely. \
-             Prefer keeping the tray icon enabled so you can reopen quickly."
+             Prefer keeping the tray icon enabled so you can reopen quickly.",
         )
-        .size(12)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
+        .size(14)
+        .color(ThemePaint::get(app.is_dark()).text_muted),
     );
     col = col.push(
         row![
             checkbox(app.tray_enabled).on_toggle(Message::SetTrayEnabled),
-            text("Show system tray icon while the window is open").size(12),
+            text("Show system tray icon while the window is open").size(14),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -787,561 +644,240 @@ fn settings_body(app: &App) -> Element<'_, Message> {
     if app.tray_enabled {
         col = col.push(
             text("Tray menu: Open dashboard · Disable telemetry · Clear safe logs · Quit")
-                .size(11)
-                .color(Color::from_rgb(0.55, 0.55, 0.6)),
+                .size(13)
+                .color(ThemePaint::get(app.is_dark()).text_muted),
         );
     }
 
     col.into()
 }
 
-// --- Dashboard ---
-
-#[derive(Default)]
-struct ChartHover {
-    /// Nearest day index under the cursor, if any.
-    day: Option<usize>,
-}
-
-struct CleanupChart {
-    days: Vec<DayTotals>,
-    theme: ThemePaint,
-    cache: Cache,
-}
-
-impl CleanupChart {
-    fn new(days: Vec<DayTotals>, theme: ThemePaint) -> Self {
-        Self {
-            days,
-            theme,
-            cache: Cache::default(),
-        }
+fn activity<'a>(days: &'a [DayTotals], p: &ThemePaint, compact: bool) -> Element<'a, Message> {
+    use iced::widget::tooltip;
+    let max = days.iter().map(DayTotals::total_bytes).max().unwrap_or(0);
+    if max == 0 {
+        return text("Cleanup history will appear after you free space.")
+            .size(14)
+            .color(p.text_muted)
+            .into();
     }
-
-    fn plot_layout(size: Size) -> (Rectangle, f32) {
-        let left_pad = if size.width < 380.0 { 34.0 } else { 42.0 };
-        let bottom_pad = 28.0;
-        let top_pad = 10.0;
-        let plot = Rectangle::new(
-            Point::new(left_pad, top_pad),
-            Size::new(
-                (size.width - left_pad - 10.0).max(1.0),
-                (size.height - top_pad - bottom_pad).max(1.0),
-            ),
-        );
-        (plot, left_pad)
-    }
-
-    fn series_mb(days: &[DayTotals]) -> (Vec<f32>, Vec<f32>, Vec<f32>, f32) {
-        const MB: f64 = 1024.0 * 1024.0;
-        let totals: Vec<f32> = days
-            .iter()
-            .map(|d| (d.total_bytes() as f64 / MB) as f32)
-            .collect();
-        let logs: Vec<f32> = days
-            .iter()
-            .map(|d| (d.logs_bytes as f64 / MB) as f32)
-            .collect();
-        let temp: Vec<f32> = days
-            .iter()
-            .map(|d| (d.temp_bytes as f64 / MB) as f32)
-            .collect();
-        let max_y = totals.iter().cloned().fold(0.0_f32, f32::max).max(1.0);
-        (totals, logs, temp, max_y)
-    }
-
-    fn x_at(plot: Rectangle, n: usize, i: usize) -> f32 {
-        if n <= 1 {
-            plot.position().x + plot.size().width / 2.0
-        } else {
-            plot.position().x + (i as f32 / (n - 1) as f32) * plot.size().width
-        }
-    }
-
-    fn y_at(plot: Rectangle, max_y: f32, mb: f32) -> f32 {
-        plot.position().y + plot.size().height * (1.0 - (mb / max_y).clamp(0.0, 1.0))
-    }
-
-    fn nearest_day(days: &[DayTotals], plot: Rectangle, cursor: Point) -> Option<usize> {
-        if days.is_empty() || !plot.contains(cursor) {
-            return None;
-        }
-        let n = days.len();
-        let mut best = 0usize;
-        let mut best_dx = f32::MAX;
-        for i in 0..n {
-            let dx = (Self::x_at(plot, n, i) - cursor.x).abs();
-            if dx < best_dx {
-                best_dx = dx;
-                best = i;
-            }
-        }
-        // Snap only when reasonably close to a point on the X axis.
-        if best_dx <= (plot.size().width / n.max(1) as f32).max(18.0) {
-            Some(best)
-        } else {
-            Some(best) // still show nearest day while inside the plot
-        }
-    }
-
-    fn short_date(date: &str) -> String {
-        // "yyyy-MM-dd" → "MM-dd"
-        if date.len() >= 10 {
-            date[5..10].to_string()
-        } else {
-            date.to_string()
-        }
-    }
-}
-
-impl<Message> canvas::Program<Message> for CleanupChart {
-    type State = ChartHover;
-
-    fn update(
-        &self,
-        state: &mut Self::State,
-        event: &Event,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> Option<canvas::Action<Message>> {
-        let next = match event {
-            Event::Mouse(mouse::Event::CursorLeft) => None,
-            Event::Mouse(mouse::Event::CursorMoved { .. })
-            | Event::Mouse(mouse::Event::CursorEntered) => {
-                let (plot, _) = Self::plot_layout(bounds.size());
-                cursor.position_in(bounds).and_then(|local| {
-                    // Translate: position_in is already local to bounds.
-                    Self::nearest_day(&self.days, plot, local)
-                })
-            }
-            _ => return None,
+    let dark = p.dark;
+    let mut bars = Row::new()
+        .width(Length::Fill)
+        .spacing(if compact { 4 } else { 10 });
+    for (i, d) in days.iter().enumerate() {
+        let part = |value: u64, color: Color| {
+            container(Space::new())
+                .width(Length::Fill)
+                .height(value as f32 / max as f32 * 92.)
+                .style(move |_| container::Style::from(color))
         };
-
-        if state.day != next {
-            state.day = next;
-            Some(canvas::Action::request_redraw())
+        let label = if !compact || i % 3 == 1 {
+            if compact {
+                d.date.get(8..).unwrap_or("")
+            } else {
+                d.date.get(5..).unwrap_or("")
+            }
         } else {
-            None
-        }
-    }
-
-    fn mouse_interaction(
-        &self,
-        state: &Self::State,
-        _bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> mouse::Interaction {
-        if state.day.is_some() {
-            mouse::Interaction::Pointer
-        } else {
-            mouse::Interaction::default()
-        }
-    }
-
-    fn draw(
-        &self,
-        state: &Self::State,
-        renderer: &iced::Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let base = self.cache.draw(renderer, bounds.size(), |frame| {
-            draw_cleanup_chart(frame, &self.days, &self.theme, bounds.size());
-        });
-
-        let mut out = vec![base];
-        if let Some(idx) = state.day {
-            let mut overlay = Frame::new(renderer, bounds.size());
-            draw_chart_hover(&mut overlay, &self.days, &self.theme, bounds.size(), idx);
-            out.push(overlay.into_geometry());
-        }
-        out
-    }
-}
-
-fn chart_label(
-    content: impl Into<String>,
-    position: Point,
-    color: Color,
-    size: f32,
-    align_x: iced::widget::text::Alignment,
-    align_y: alignment::Vertical,
-) -> Text {
-    Text {
-        content: content.into(),
-        position,
-        color,
-        size: Pixels(size),
-        align_x,
-        align_y,
-        font: iced::Font::MONOSPACE,
-        ..Text::default()
-    }
-}
-
-fn draw_cleanup_chart(frame: &mut Frame, days: &[DayTotals], theme: &ThemePaint, size: Size) {
-    let (plot, _left_pad) = CleanupChart::plot_layout(size);
-    let (totals_mb, logs_mb, temp_mb, max_y) = CleanupChart::series_mb(days);
-    let n = days.len().max(1);
-
-    frame.fill_rectangle(Point::ORIGIN, size, theme.chart_bg);
-
-    // Plot border + horizontal grid + Y labels (MB).
-    frame.stroke(
-        &Path::rectangle(plot.position(), plot.size()),
-        Stroke::default()
-            .with_width(1.0)
-            .with_color(theme.chart_axis),
-    );
-
-    for i in 0..=4 {
-        let t = i as f32 / 4.0;
-        let y = plot.position().y + plot.size().height * (1.0 - t);
-        frame.stroke(
-            &Path::line(
-                Point::new(plot.position().x, y),
-                Point::new(plot.position().x + plot.size().width, y),
-            ),
-            Stroke::default()
-                .with_width(1.0)
-                .with_color(theme.chart_grid),
+            ""
+        };
+        let bar = column![
+            container(column![
+                Space::new().height(Length::Fill),
+                part(d.temp_bytes, Color::from_rgb8(93, 141, 211)),
+                part(d.logs_bytes, Color::from_rgb8(23, 181, 154)),
+            ])
+            .width(Length::Fill)
+            .height(92)
+            .style(move |_| container::Style::from(if dark {
+                Color::from_rgb8(44, 55, 71)
+            } else {
+                Color::from_rgb8(239, 244, 249)
+            })),
+            text(label)
+                .size(if compact { 10 } else { 11 })
+                .color(p.text_muted)
+                .wrapping(text::Wrapping::None)
+        ]
+        .spacing(6)
+        .width(Length::Fill)
+        .align_x(Alignment::Center);
+        let tip = format!(
+            "{}   ·   {} total\nLogs   {}\nTemporary files   {}",
+            d.date,
+            cleanup_history::format_size(d.total_bytes()),
+            cleanup_history::format_size(d.logs_bytes),
+            cleanup_history::format_size(d.temp_bytes)
         );
-        let label = format!("{:.0}", max_y * t);
-        frame.fill_text(chart_label(
-            label,
-            Point::new(plot.position().x - 4.0, y),
-            theme.text_muted,
-            10.0,
-            iced::widget::text::Alignment::Right,
-            alignment::Vertical::Center,
-        ));
+        bars = bars.push(
+            tooltip(bar, text(tip).size(13), tooltip::Position::Top)
+                .style(container::rounded_box)
+                .padding(10),
+        );
     }
-
-    // Y-axis unit caption.
-    frame.fill_text(chart_label(
-        "MB",
-        Point::new(6.0, plot.position().y),
-        theme.text_muted,
-        9.0,
-        iced::widget::text::Alignment::Left,
-        alignment::Vertical::Top,
-    ));
-
-    // X-axis date labels (skip some when dense).
-    let step = if n > 10 {
-        (n / 6).max(1)
-    } else if n > 7 {
-        2
-    } else {
-        1
-    };
-    for i in 0..n {
-        if i != 0 && i != n - 1 && i % step != 0 {
-            continue;
-        }
-        let x = CleanupChart::x_at(plot, n, i);
-        let date = days.get(i).map(|d| CleanupChart::short_date(&d.date)).unwrap_or_default();
-        frame.fill_text(chart_label(
-            date,
-            Point::new(x, size.height - 6.0),
-            theme.text_muted,
-            9.0,
-            iced::widget::text::Alignment::Center,
-            alignment::Vertical::Bottom,
-        ));
-    }
-
-    let x_at = |i: usize| CleanupChart::x_at(plot, n, i);
-    let y_at = |mb: f32| CleanupChart::y_at(plot, max_y, mb);
-
-    let stroke_line = |frame: &mut Frame, values: &[f32], color: Color, width: f32| {
-        for (i, pair) in values.windows(2).enumerate() {
-            frame.stroke(
-                &Path::line(
-                    Point::new(x_at(i), y_at(pair[0])),
-                    Point::new(x_at(i + 1), y_at(pair[1])),
-                ),
-                Stroke::default().with_width(width).with_color(color),
-            );
-        }
-        for (i, v) in values.iter().enumerate() {
-            frame.fill(
-                &Path::circle(Point::new(x_at(i), y_at(*v)), 2.4),
-                color,
-            );
-        }
-    };
-
-    let col_logs = Color::from_rgb(0.353, 0.706, 0.549);
-    let col_temp = Color::from_rgb(0.353, 0.549, 0.784);
-    let col_total = if theme.dark {
-        Color::from_rgb(0.863, 0.824, 0.627)
-    } else {
-        Color::from_rgb(0.627, 0.471, 0.157)
-    };
-
-    stroke_line(frame, &logs_mb, col_logs, 1.5);
-    stroke_line(frame, &temp_mb, col_temp, 1.5);
-    stroke_line(frame, &totals_mb, col_total, 2.2);
-}
-
-fn draw_chart_hover(
-    frame: &mut Frame,
-    days: &[DayTotals],
-    theme: &ThemePaint,
-    size: Size,
-    idx: usize,
-) {
-    let Some(day) = days.get(idx) else {
-        return;
-    };
-    let (plot, _) = CleanupChart::plot_layout(size);
-    let (totals_mb, logs_mb, temp_mb, max_y) = CleanupChart::series_mb(days);
-    let n = days.len().max(1);
-    let x = CleanupChart::x_at(plot, n, idx);
-    let y_total = CleanupChart::y_at(plot, max_y, totals_mb.get(idx).copied().unwrap_or(0.0));
-
-    // Vertical guide + highlighted total point.
-    frame.stroke(
-        &Path::line(
-            Point::new(x, plot.position().y),
-            Point::new(x, plot.position().y + plot.size().height),
-        ),
-        Stroke::default()
-            .with_width(1.0)
-            .with_color(theme.text_muted.scale_alpha(0.55)),
-    );
-    frame.fill(&Path::circle(Point::new(x, y_total), 4.0), {
-        if theme.dark {
-            Color::from_rgb(0.863, 0.824, 0.627)
-        } else {
-            Color::from_rgb(0.627, 0.471, 0.157)
-        }
-    });
-
-    let tip = format!(
-        "{}\ntotal {:.2} MB\nlogs  {:.2} MB\ntemp  {:.2} MB",
-        day.date,
-        totals_mb.get(idx).copied().unwrap_or(0.0),
-        logs_mb.get(idx).copied().unwrap_or(0.0),
-        temp_mb.get(idx).copied().unwrap_or(0.0),
-    );
-
-    let tip_w = 138.0;
-    let tip_h = 58.0;
-    let mut tip_x = x + 10.0;
-    let mut tip_y = y_total - tip_h - 8.0;
-    if tip_x + tip_w > size.width - 4.0 {
-        tip_x = x - tip_w - 10.0;
-    }
-    if tip_y < 4.0 {
-        tip_y = y_total + 10.0;
-    }
-    if tip_y + tip_h > size.height - 4.0 {
-        tip_y = (size.height - tip_h - 4.0).max(4.0);
-    }
-
-    let tip_bg = if theme.dark {
-        Color::from_rgba(0.08, 0.09, 0.11, 0.94)
-    } else {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.95)
-    };
-    let tip_border = theme.card_stroke;
-    frame.fill_rectangle(Point::new(tip_x, tip_y), Size::new(tip_w, tip_h), tip_bg);
-    frame.stroke(
-        &Path::rectangle(Point::new(tip_x, tip_y), Size::new(tip_w, tip_h)),
-        Stroke::default().with_width(1.0).with_color(tip_border),
-    );
-    frame.fill_text(chart_label(
-        tip,
-        Point::new(tip_x + 8.0, tip_y + 6.0),
-        theme.text_strong,
-        11.0,
-        iced::widget::text::Alignment::Left,
-        alignment::Vertical::Top,
-    ));
+    bars.into()
 }
 
 fn dashboard(app: &App) -> Element<'_, Message> {
-    let theme = ThemePaint::get(app.is_dark());
+    let p = ThemePaint::get(app.is_dark());
     let off = app.settings.iter().filter(|s| !s.active).count();
-    let on = app.settings.iter().filter(|s| s.active).count();
-    let total = app.settings.len().max(1);
-    let blocked_frac = off as f32 / total as f32;
-
-    let summary = if on == 0 {
-        format!("{off}/{total} blocked — all quiet")
-    } else if off == 0 {
-        format!("{on}/{total} collecting — fully open")
-    } else {
-        format!("{off}/{total} blocked · {on} still collecting")
-    };
-
-    let chip_items: Vec<Element<Message>> = app
-        .settings
-        .iter()
-        .map(|s| telemetry_chip(s, &theme))
-        .collect();
-
-    let (life_logs, life_temp) = cleanup_history::lifetime_totals();
-    let today = cleanup_history::today_totals();
-
-    section(
-        column![
-            wrap_row(vec![
-                text("Dashboard").size(15).into(),
-                small_btn("Refresh", Message::RefreshDashboard),
-            ]),
-            text("Telemetry status").size(12),
-            progress_bar(blocked_frac, on, off, theme.track),
-            text(summary).size(12).color(theme.text_muted),
-            wrap_row(chip_items),
-            rule::horizontal(1),
-            text("Cleanup freed").size(12),
-            text(format!(
-                "today  logs {} · temp {} · total {}",
-                cleanup_history::format_size(today.logs_bytes),
-                cleanup_history::format_size(today.temp_bytes),
-                cleanup_history::format_size(today.total_bytes()),
-            ))
-            .size(12)
-            .color(off_color(theme.dark)),
-            text(format!(
-                "lifetime  logs {} · temp {} · total {}",
-                cleanup_history::format_size(life_logs),
-                cleanup_history::format_size(life_temp),
-                cleanup_history::format_size(life_logs.saturating_add(life_temp)),
-            ))
-            .size(11)
-            .color(theme.text_muted),
-            text("Daily cleared (MB) — hover a point for exact values")
-                .size(11)
-                .color(theme.text_muted),
-            Canvas::new(CleanupChart::new(app.cleanup_days.clone(), theme.clone()))
-                .width(Length::Fill)
-                .height(Length::Fixed(180.0)),
-            wrap_row(vec![
-                text("● total")
-                    .size(11)
-                    .color(if theme.dark {
-                        Color::from_rgb(0.863, 0.824, 0.627)
-                    } else {
-                        Color::from_rgb(0.627, 0.471, 0.157)
-                    })
-                    .into(),
-                text("● logs")
-                    .size(11)
-                    .color(Color::from_rgb(0.353, 0.706, 0.549))
-                    .into(),
-                text("● temp")
-                    .size(11)
-                    .color(Color::from_rgb(0.353, 0.549, 0.784))
-                    .into(),
-            ]),
-        ]
-        .spacing(6),
-    )
-}
-
-fn progress_bar(blocked_frac: f32, on: usize, off: usize, track: Color) -> Element<'static, Message> {
-    let fill = if on == 0 {
-        Color::from_rgb(0.35, 0.71, 0.55)
-    } else if off == 0 {
-        Color::from_rgb(0.78, 0.47, 0.27)
-    } else {
-        Color::from_rgb(0.47, 0.67, 0.59)
-    };
-    // iced Length portions are integers — map fraction to 0..=100.
-    let blocked = ((blocked_frac.clamp(0.0, 1.0) * 100.0).round() as u16).max(if blocked_frac > 0.0 {
-        1
-    } else {
-        0
-    });
-    let rest = 100u16.saturating_sub(blocked);
-
-    let mut segments = Row::new().height(Length::Fixed(10.0)).width(Length::Fill);
-    if blocked > 0 {
-        segments = segments.push(
-            container(Space::new().width(Length::Fill).height(Length::Fill))
-                .width(Length::FillPortion(blocked))
-                .height(Length::Fill)
-                .style(move |_theme: &Theme| container::Style {
-                    background: Some(iced::Background::Color(fill)),
-                    border: iced::Border {
-                        radius: 4.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-        );
-    }
-    if rest > 0 {
-        segments = segments.push(Space::new().width(Length::FillPortion(rest)));
-    }
-
-    container(segments)
+    let total = app.settings.len();
+    let on = total - off;
+    let (logs, temp) = app.lifetime;
+    let stamp = crate::win_cmd::local_stamp();
+    let today = app
+        .cleanup_days
+        .last()
+        .filter(|day| stamp.starts_with(&day.date))
+        .cloned()
+        .unwrap_or_default();
+    let metric = |label: &'static str, value: String, detail: String| {
+        container(
+            column![
+                text(label).size(14).color(p.text_muted),
+                text(value)
+                    .font(bold())
+                    .size(if app.compact { 22 } else { 28 })
+                    .color(p.text_strong),
+                text(detail).size(13).color(p.text_muted)
+            ]
+            .spacing(5),
+        )
         .width(Length::Fill)
-        .height(Length::Fixed(10.0))
-        .style(move |_theme: &Theme| container::Style {
-            background: Some(iced::Background::Color(track)),
-            border: iced::Border {
-                radius: 4.0.into(),
+    };
+    let mut segments = Row::new().width(Length::Fill).spacing(5);
+    for i in 0..total {
+        let color = if i < off {
+            Color::from_rgb8(23, 181, 154)
+        } else {
+            p.track
+        };
+        segments = segments.push(container(Space::new()).height(9).width(Length::Fill).style(
+            move |_| container::Style {
+                background: Some(color.into()),
+                border: iced::Border {
+                    radius: 3.into(),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
-            ..Default::default()
-        })
-        .into()
-}
-
-fn telemetry_chip(state: &SettingState, theme: &ThemePaint) -> Element<'static, Message> {
-    let collecting = state.active;
-    let badge = if collecting { "ON" } else { "OFF" };
-    let badge_color = if collecting {
-        on_color(theme.dark)
-    } else {
-        off_color(theme.dark)
-    };
-    let card = theme.card;
-    let card_stroke = theme.card_stroke;
-    let text_strong = theme.text_strong;
-    let text_muted = theme.text_muted;
-    let cli = state.id.cli_name();
-    let title = state.id.short_title();
-
-    container(
+        ));
+    }
+    let summary = section(column![
+        text("Windows telemetry").size(18).font(bold()),
         row![
-            text(badge).size(11).color(badge_color),
-            column![
-                text(title).size(12).color(text_strong),
-                text(cli).size(10).color(text_muted),
-            ]
-            .spacing(2),
+            text(format!("{off} of {total} blocked"))
+                .size(24)
+                .font(bold()),
+            Space::new().width(Length::Fill),
+            text(format!("{on} allowed")).size(14).color(p.text_muted)
         ]
-        .spacing(8)
         .align_y(Alignment::Center),
-    )
-    .padding([8, 10])
-    .style(move |_| container::Style {
-        background: Some(iced::Background::Color(card)),
-        border: iced::Border {
-            color: card_stroke,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..Default::default()
-    })
-    .into()
+        segments,
+        wrap_row(vec![
+            primary_btn(
+                text("Manage telemetry").size(14),
+                Message::Navigate(Page::Telemetry)
+            )
+            .padding([9, 14])
+            .into(),
+            secondary_btn(text("Verify status").size(14), Message::Verify)
+                .padding([9, 14])
+                .into()
+        ]),
+    ]);
+    let card = |title: &'static str, detail: &'static str, page: Page| {
+        button(
+            row![
+                column![
+                    text(title).font(bold()).size(16),
+                    text(detail).size(13).color(p.text_muted)
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+                text("→").size(20)
+            ]
+            .align_y(Alignment::Center)
+            .spacing(8),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .style(theme::btn_secondary)
+        .on_press(Message::Navigate(page))
+    };
+    let checks = card(
+        "Verify a file",
+        "Compare hashes or check a list",
+        Page::Checksums,
+    );
+    let hosts = card(
+        "Review hosts file",
+        "Inspect local DNS overrides",
+        Page::Hosts,
+    );
+    let tools: Element<'_, Message> = if app.compact {
+        column![checks, hosts].spacing(10).into()
+    } else {
+        row![checks, hosts].spacing(14).into()
+    };
+    let chart = section(column![
+        row![
+            text("Storage cleanup")
+                .size(18)
+                .font(bold())
+                .width(Length::Fill),
+            small_btn("Open cleanup", Message::Navigate(Page::Cleanup))
+        ]
+        .align_y(Alignment::Center),
+        row![
+            metric(
+                "Freed today",
+                cleanup_history::format_size(today.total_bytes()),
+                format!(
+                    "{} logs  ·  {} temp",
+                    cleanup_history::format_size(today.logs_bytes),
+                    cleanup_history::format_size(today.temp_bytes)
+                )
+            ),
+            metric(
+                "Freed all time",
+                cleanup_history::format_size(logs.saturating_add(temp)),
+                format!(
+                    "{} logs  ·  {} temp",
+                    cleanup_history::format_size(logs),
+                    cleanup_history::format_size(temp)
+                )
+            )
+        ]
+        .spacing(12),
+        rule::horizontal(1),
+        text("Recent cleanup activity   ·   Hover for details")
+            .size(13)
+            .color(p.text_muted),
+        activity(&app.cleanup_days, &p, app.compact),
+        wrap_row(vec![
+            text("● Logs     ").size(13).color(off_color(p.dark)).into(),
+            text("● Temporary files")
+                .size(13)
+                .color(Color::from_rgb8(80, 137, 200))
+                .into(),
+        ])
+    ]);
+    column![summary, tools, chart].spacing(16).into()
 }
 
-fn hide_checkbox<'a>(hidden: bool, on_toggle: impl Fn(bool) -> Message + 'a) -> Element<'a, Message> {
-    row![
-        checkbox(hidden).on_toggle(on_toggle),
-        text("Hide").size(12).color(Color::from_rgb(0.55, 0.55, 0.6)),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center)
-    .into()
+fn details_button<'a>(
+    hidden: bool,
+    on_toggle: impl Fn(bool) -> Message + 'a,
+) -> Element<'a, Message> {
+    small_btn(
+        if hidden {
+            "Show details"
+        } else {
+            "Hide details"
+        },
+        on_toggle(!hidden),
+    )
 }
 
 fn verify_panel(app: &App) -> Element<'_, Message> {
@@ -1358,7 +894,7 @@ fn verify_panel(app: &App) -> Element<'_, Message> {
             text("Verified values").size(14).into(),
             text(stamp).size(11).color(theme.text_muted).into(),
             small_btn("Re-check", Message::Verify),
-            hide_checkbox(app.hide_verify, Message::HideVerify),
+            details_button(app.hide_verify, Message::HideVerify),
         ]),
         text(
             "Live values Windows reports for each field this app can change. \
@@ -1396,333 +932,336 @@ fn verify_panel(app: &App) -> Element<'_, Message> {
     section_with_flash(col, flash)
 }
 
-fn setting_card<'a>(app: &'a App, idx: usize, state: &SettingState) -> Element<'a, Message> {
+fn setting_card<'a>(app: &'a App, idx: usize, state: &'a SettingState) -> Element<'a, Message> {
     let id = state.id;
     let active = state.active;
-    let dark = app.is_dark();
-    let (badge, badge_color) = if active {
-        ("ON", on_color(dark))
-    } else {
-        ("OFF", off_color(dark))
-    };
-
-    let mut action_items: Vec<Element<Message>> = vec![
-        text(badge).size(12).color(badge_color).into(),
-        column![
-            text(id.title()).size(14),
-            text(format!("cli: {}", id.cli_name()))
-                .size(11)
-                .color(Color::from_rgb(0.55, 0.55, 0.6)),
-        ]
-        .spacing(2)
-        .into(),
-    ];
-
+    let p = ThemePaint::get(app.is_dark());
+    let mut head = row![
+        text(id.title()).size(16).font(bold()).width(Length::Fill),
+        text(if active { "Allowed" } else { "Blocked" })
+            .size(14)
+            .color(if active {
+                on_color(p.dark)
+            } else {
+                off_color(p.dark)
+            })
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
     if app.elevated {
-        // Switch shows current collecting state: ON (right) = collecting.
-        let switch = row![
-            text("OFF").size(11).color(off_color(dark)),
+        head = head.push(
             toggler(active)
-                .size(18)
-                .on_toggle(move |want_on| Message::ToggleSetting {
-                    id,
-                    active: want_on,
-                }),
-            text("ON").size(11).color(on_color(dark)),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-        action_items.push(switch.into());
+                .size(21)
+                .on_toggle(move |active| Message::ToggleSetting { id, active }),
+        );
     }
-
-    action_items.push(small_btn("Verify", Message::VerifyOne(id)));
-    action_items.push(
-        text(if active { "Collecting" } else { "Blocked" })
-            .size(11)
-            .color(badge_color)
-            .into(),
-    );
-
     let open = app.expanded[idx];
-    let detail_body = Some(
-        column![
-            text(id.explanation()).size(11),
-            text(id.detail())
-                .size(11)
-                .color(Color::from_rgb(0.55, 0.55, 0.6)),
-        ]
-        .spacing(4)
-        .width(Length::Fill)
-        .into(),
-    );
-
+    let details = column![
+        text(id.explanation()).size(14),
+        text(id.detail()).size(13).color(p.text_muted),
+        text(format!("Command-line name   {}", id.cli_name()))
+            .size(13)
+            .color(p.text_muted),
+        small_btn("Verify this setting", Message::VerifyOne(id)),
+    ]
+    .spacing(8);
     section_with_flash(
         column![
-            wrap_row(action_items),
-            text(format!("Value: {}", state.note)).size(11),
+            head,
+            text(&state.note).size(13).color(p.text_muted),
             accordion(
-                "What is this?",
+                if open {
+                    "Hide details"
+                } else {
+                    "What does this control?"
+                },
                 None,
                 open,
                 &app.setting_anims[idx],
                 app.anim_now,
-                96.0,
+                144.,
                 Message::ToggleExpand(idx),
-                detail_body,
-            ),
-        ]
-        .spacing(4),
+                Some(details.into())
+            )
+        ],
         app.verify_flash(),
     )
 }
 
-fn clear_logs_section(app: &App) -> Element<'_, Message> {
-    let mut col = column![
-        wrap_row(vec![
-            text("Logging").size(14).into(),
-            small_btn("Refresh status", Message::RefreshLogStatus),
-        ]),
-        text(
-            "Use 📂 to open the log location. Clear asks for confirmation first. \
-             Locked files are skipped. CLI: open-log <id> | clear <id> --confirm",
-        )
-        .size(11)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
-    ]
-    .spacing(6);
-
-    if !app.elevated {
-        col = col.push(
-            text("Opening locations works without admin; clearing needs Administrator.")
-                .size(11)
-                .color(elevated_warn()),
-        );
-    }
-
-    if !app.last_clear_report.is_empty() {
-        col = col.push(
-            text(&app.last_clear_report)
-                .size(11)
-                .color(off_color(app.is_dark())),
-        );
-    }
-
-    let details: Element<'_, Message> = if app.hide_log_details {
-        text("Size / count table hidden.")
-            .size(11)
-            .color(Color::from_rgb(0.55, 0.55, 0.6))
-            .into()
-    } else if !app.log_status.is_empty() {
-        let rows: Vec<StatRow> = log_cleanup::ALL
-            .iter()
-            .filter_map(|action| {
-                app.log_status.get(action.id).map(|st| StatRow {
-                    target: action.id.to_string(),
-                    count: st.files.to_string(),
-                    size: log_cleanup::format_bytes(st.bytes),
-                })
-            })
-            .collect();
-        stats_table(rows)
-    } else {
-        text("Refresh status to load per-target sizes.")
-            .size(11)
-            .color(Color::from_rgb(0.55, 0.55, 0.6))
-            .into()
-    };
-
-    col = col.push(
-        column![
-            wrap_row(vec![
-                text("Size / count details").size(13).into(),
-                hide_checkbox(app.hide_log_details, Message::HideLogDetails),
-            ]),
-            details,
-        ]
+fn location<'a>(
+    label: &'static str,
+    details: Option<String>,
+    open: Message,
+    clear: Option<Message>,
+    danger: bool,
+) -> Element<'a, Message> {
+    let mut info = column![text(label).size(14).font(bold())]
         .spacing(4)
-        .width(Length::Fill),
-    );
+        .width(Length::Fill);
+    if let Some(detail) = details {
+        info = info.push(text(detail).size(13))
+    }
+    let mut row = row![info, small_btn("Open", open)]
+        .align_y(Alignment::Center)
+        .spacing(8);
+    if let Some(action) = clear {
+        row = row.push(
+            button(text("Clear").size(13))
+                .style(if danger {
+                    theme::btn_danger
+                } else {
+                    theme::btn_secondary
+                })
+                .on_press(action),
+        );
+    }
+    column![rule::horizontal(1), row].spacing(10).into()
+}
 
-    let mut btn_items: Vec<Element<Message>> = Vec::new();
+fn clear_logs_section(app: &App) -> Element<'_, Message> {
+    let mut body = column![
+        text("Windows logs").size(18).font(bold()),
+        text(
+            "Open a location to inspect it. Clearing requires confirmation and skips locked files."
+        )
+        .size(14),
+        wrap_row(vec![
+            small_btn("Refresh sizes", Message::RefreshLogStatus),
+            details_button(app.hide_log_details, Message::HideLogDetails)
+        ]),
+    ];
+    if !app.elevated {
+        body = body.push(
+            text("Restart as administrator to clear logs.")
+                .size(14)
+                .color(elevated_warn()),
+        )
+    }
+    if !app.last_clear_report.is_empty() {
+        body = body.push(text(&app.last_clear_report).size(13))
+    }
     for action in log_cleanup::ALL {
-        let available = app
+        if !app
             .clear_available
             .iter()
             .find(|(id, _)| *id == action.id)
-            .map(|(_, a)| *a)
-            .unwrap_or_else(|| action.is_available());
-        let label = action.title.to_string();
-
-        if available {
-            btn_items.push(small_btn("📂", Message::OpenLog(action.id)));
-            if app.elevated {
-                let clear_btn = if action.dangerous {
-                    danger_btn(text(label).size(11), Message::RequestClearLog(action.id))
-                } else {
-                    secondary_btn(text(label).size(11), Message::RequestClearLog(action.id))
-                };
-                btn_items.push(clear_btn.into());
-            } else {
-                btn_items.push(
-                    text(label)
-                        .size(11)
-                        .color(Color::from_rgb(0.45, 0.45, 0.5))
-                        .into(),
-                );
-            }
+            .map(|(_, v)| *v)
+            .unwrap_or_else(|| action.is_available())
+        {
+            continue;
         }
+        let detail = app
+            .log_status
+            .get(action.id)
+            .filter(|_| !app.hide_log_details)
+            .map(|s| {
+                format!(
+                    "{} items   ·   {}",
+                    s.files,
+                    log_cleanup::format_bytes(s.bytes)
+                )
+            });
+        body = body.push(location(
+            action.title,
+            detail,
+            Message::OpenLog(action.id),
+            app.elevated.then_some(Message::RequestClearLog(action.id)),
+            action.dangerous,
+        ));
     }
-    col = col.push(wrap_row(btn_items));
-
-    col = col.push(wrap_row(vec![
-        if app.elevated {
-            secondary_btn("Clear all safe logs", Message::RequestClearAllSafe).into()
-        } else {
-            text("Clear all safe logs").size(11).into()
-        },
-        if app.elevated {
-            danger_btn("Clear all logs", Message::RequestClearAllLogs).into()
-        } else {
-            text("Clear all logs").size(11).into()
-        },
-    ]));
-
-    section(col)
+    if app.elevated {
+        body = body.push(rule::horizontal(1)).push(wrap_row(vec![
+            secondary_btn("Clear safe logs", Message::RequestClearAllSafe).into(),
+            danger_btn("Clear all logs", Message::RequestClearAllLogs).into(),
+        ]));
+    }
+    section(body)
 }
 
 fn temp_section(app: &App) -> Element<'_, Message> {
-    let mut col = column![
+    let mut body = column![
+        text("Temporary files").size(18).font(bold()),
         wrap_row(vec![
-            text("Temporary files").size(14).into(),
-            small_btn("Refresh status", Message::RefreshTempStatus),
-        ]),
-        text(
-            "Use 📂 to open a temp folder. Clear asks for confirmation first. \
-             Reports files + space freed after clear. CLI: temp-list | clear-temp <id> --confirm",
-        )
-        .size(11)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
-    ]
-    .spacing(6);
-
+            small_btn("Refresh sizes", Message::RefreshTempStatus),
+            details_button(app.hide_temp_details, Message::HideTempDetails)
+        ])
+    ];
     if !app.last_temp_report.is_empty() {
-        col = col.push(
-            text(&app.last_temp_report)
-                .size(11)
-                .color(off_color(app.is_dark())),
-        );
+        body = body.push(text(&app.last_temp_report).size(13))
     }
-
-    let details: Element<'_, Message> = if app.hide_temp_details {
-        text("Size / count table hidden.")
-            .size(11)
-            .color(Color::from_rgb(0.55, 0.55, 0.6))
-            .into()
-    } else if !app.temp_status.is_empty() {
-        let rows: Vec<StatRow> = temp_cleanup::ALL
-            .iter()
-            .filter_map(|target| {
-                app.temp_status.get(target.id).map(|st| StatRow {
-                    target: target.id.to_string(),
-                    count: st.files.to_string(),
-                    size: log_cleanup::format_bytes(st.bytes),
-                })
-            })
-            .collect();
-        stats_table(rows)
-    } else {
-        text("Refresh status to load per-location sizes.")
-            .size(11)
-            .color(Color::from_rgb(0.55, 0.55, 0.6))
-            .into()
-    };
-
-    col = col.push(
-        column![
-            wrap_row(vec![
-                text("Size / count details").size(13).into(),
-                hide_checkbox(app.hide_temp_details, Message::HideTempDetails),
-            ]),
-            details,
-        ]
-        .spacing(4)
-        .width(Length::Fill),
-    );
-
-    let mut btn_items: Vec<Element<Message>> = Vec::new();
+    let mut allow_all = true;
     for target in temp_cleanup::ALL {
-        let available = app
+        if !app
             .temp_available
             .iter()
             .find(|(id, _)| *id == target.id)
-            .map(|(_, a)| *a)
-            .unwrap_or_else(|| target.is_available());
-        if !available {
+            .map(|(_, v)| *v)
+            .unwrap_or_else(|| target.is_available())
+        {
             continue;
         }
-        let label = target.title.to_string();
-        let clear_enabled = !target.needs_admin || app.elevated;
-
-        btn_items.push(small_btn("📂", Message::OpenTemp(target.id)));
-        if clear_enabled {
-            btn_items.push(
-                secondary_btn(text(label).size(11), Message::RequestClearTemp(target.id)).into(),
-            );
-        }
+        let detail = app
+            .temp_status
+            .get(target.id)
+            .filter(|_| !app.hide_temp_details)
+            .map(|s| {
+                format!(
+                    "{} files   ·   {}",
+                    s.files,
+                    log_cleanup::format_bytes(s.bytes)
+                )
+            });
+        let can_clear = app.elevated || !target.needs_admin;
+        allow_all &= can_clear;
+        body = body.push(location(
+            target.title,
+            detail,
+            Message::OpenTemp(target.id),
+            can_clear.then_some(Message::RequestClearTemp(target.id)),
+            false,
+        ));
     }
-    col = col.push(wrap_row(btn_items));
-
-    let needs_admin = temp_cleanup::ALL
-        .iter()
-        .any(|t| t.is_available() && t.needs_admin);
-    let all_enabled = !needs_admin || app.elevated;
-    if all_enabled {
-        col = col.push(secondary_btn(
+    if allow_all {
+        body = body.push(rule::horizontal(1)).push(secondary_btn(
             "Clear all temporary files",
             Message::RequestClearTempAll,
         ));
     }
-
-    section(col)
+    section(body)
 }
 
-fn links_section(app: &App) -> Element<'_, Message> {
-    let mut col = column![
-        wrap_row(vec![
-            text("Windows logs & tools").size(14).into(),
-            small_btn("Refresh availability", Message::RefreshLinks),
-        ]),
-        text(
-            "Open built-in viewers and folders. Unavailable items are grayed out. \
-             CLI: tluw logs | open <id>",
-        )
-        .size(11)
-        .color(Color::from_rgb(0.55, 0.55, 0.6)),
-    ]
-    .spacing(6);
+fn nvidia_badge(app: &App) -> Element<'_, Message> {
+    let (label, color) = match app.nvidia.allowed {
+        Ok(true) => ("NvTopps logging ON", on_color(app.is_dark())),
+        Ok(false) => ("NvTopps logging OFF", off_color(app.is_dark())),
+        Err(_) => ("NvTopps unavailable", elevated_warn()),
+    };
+    text(label).size(13).color(color).into()
+}
 
-    let mut btn_items: Vec<Element<Message>> = Vec::new();
+fn nvidia_section(app: &App) -> Element<'_, Message> {
+    use crate::nvidia::Startup;
+    let status = &app.nvidia;
+    let mut controls = vec![
+        nvidia_badge(app),
+        small_btn("Verify status", Message::RefreshNvidia),
+    ];
+    if let Ok(on) = status.allowed {
+        if app.elevated {
+            controls.push(toggler(on).size(18).on_toggle(Message::SetNvtopps).into());
+            controls.push(small_btn(
+                if on {
+                    "Disable logging"
+                } else {
+                    "Restore default"
+                },
+                Message::SetNvtopps(!on),
+            ));
+        }
+    }
+    let mut col = column![
+        text("Application logging").font(bold()).size(18),
+        wrap_row(controls)
+    ]
+    .spacing(12);
+    if !app.elevated {
+        col = col.push(small_btn(
+            "Restart as Administrator",
+            Message::RestartElevated,
+        ));
+    }
+    if let Err(reason) = &status.allowed {
+        col = col.push(text(reason).size(14));
+    } else {
+        col = col.push(text(crate::nvidia::WARNING).size(14));
+    }
+    col = col.push(text(crate::nvidia::LOG).size(14).wrapping(text::Wrapping::WordOrGlyph))
+        .push(text(&status.log).size(14).wrapping(text::Wrapping::WordOrGlyph))
+        .push(text("Updates every 5 seconds. ON/OFF shows the plugin setting. Check writes in Resource Monitor → Disk.").size(14))
+        .push(rule::horizontal(1))
+        .push(text("Optional NVIDIA services").font(bold()).size(18))
+        .push(text("Display Container LS stays enabled. Note each startup mode before disabling.").size(14));
+    for &(service, mode, state) in &status.services {
+        let runtime = match state {
+            "Running" => text("ON · Running").color(on_color(app.is_dark())),
+            "Stopped" => text("OFF · Stopped").color(off_color(app.is_dark())),
+            _ => text(state),
+        };
+        let mut items = vec![
+            text(service.title()).font(bold()).size(16).into(),
+            runtime.size(14).into(),
+            text(mode.label()).size(14).into(),
+        ];
+        if app.elevated {
+            for &target in mode.choices() {
+                let label = match target {
+                    Startup::Disabled => "Disable",
+                    Startup::Automatic => "Start automatically",
+                    Startup::Manual => "Set manual",
+                    _ => continue,
+                };
+                items.push(small_btn(label, Message::SetService(service, target)));
+            }
+        }
+        col = col
+            .push(rule::horizontal(1))
+            .push(wrap_row(items))
+            .push(text(service.impact()).size(14));
+    }
+    col.push(rule::horizontal(1))
+        .push(text("Check idle writes for NVDisplay.Container.exe, nvcontainer.exe and FvContainer.System.exe.").size(14))
+        .push(wrap_row(vec![
+            small_btn("Resource Monitor", Message::OpenLink("resource-monitor")),
+            small_btn("Services", Message::OpenLink("services")),
+            small_btn("Installed apps", Message::OpenLink("installed-apps")),
+        ])).padding(6).into()
+}
+fn links_section(app: &App) -> Element<'_, Message> {
+    let p = ThemePaint::get(app.is_dark());
+    let mut body = column![
+        iced::widget::text_input("Search tools and folders", &app.link_query)
+            .padding(12)
+            .size(15)
+            .on_input(Message::SearchLinks),
+        small_btn("Refresh availability", Message::RefreshLinks)
+    ];
+    let query = app.link_query.trim().to_lowercase();
+    let mut found = false;
     for link in system_links::ALL {
+        if !(link.title.to_lowercase().contains(&query)
+            || link.description.to_lowercase().contains(&query))
+        {
+            continue;
+        }
+        found = true;
         let available = app
             .link_available
             .iter()
             .find(|(id, _)| *id == link.id)
-            .map(|(_, a)| *a)
+            .map(|(_, v)| *v)
             .unwrap_or_else(|| link.is_available());
-        if available {
-            btn_items.push(
-                secondary_btn(text(link.title).size(11), Message::OpenLink(link.id)).into(),
-            );
-        } else {
-            btn_items.push(
-                text(link.title)
-                    .size(11)
-                    .color(Color::from_rgb(0.45, 0.45, 0.5))
-                    .into(),
-            );
-        }
+        body = body.push(rule::horizontal(1)).push(
+            row![
+                column![
+                    text(link.title).size(15).font(bold()),
+                    text(link.description)
+                        .size(13)
+                        .color(p.text_muted)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                ]
+                .width(Length::Fill)
+                .spacing(4),
+                button(text(if available { "Open" } else { "Unavailable" }).size(13))
+                    .padding([7, 12])
+                    .style(theme::btn_secondary)
+                    .on_press_maybe(available.then_some(Message::OpenLink(link.id)))
+            ]
+            .spacing(14)
+            .align_y(Alignment::Center),
+        );
     }
-    col = col.push(wrap_row(btn_items));
-
-    section(col)
+    if !found {
+        body = body.push(text("No matching shortcuts. Try a different name.").size(14));
+    }
+    section(body)
 }
